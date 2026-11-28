@@ -1,22 +1,83 @@
 import Foundation
 import Observation
 
+/// How a bottle turns DirectX into Metal.
+enum Engine: String, Codable, CaseIterable, Identifiable {
+    /// Apple's D3DMetal on the Game Porting Toolkit build of Wine. Best for most DX11/DX12 games.
+    case d3dmetal
+    /// DXVK on MoltenVK with CrossOver's Wine. Some games only render correctly this way.
+    case dxvk
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .d3dmetal: "D3DMetal"
+        case .dxvk: "DXVK"
+        }
+    }
+
+    var spec: RuntimeSpec {
+        switch self {
+        case .d3dmetal:
+            RuntimeSpec(
+                id: "gptk-3.0-3",
+                name: "Game Porting Toolkit 3.0-3",
+                file: "game-porting-toolkit-3.0-3.tar.xz",
+                archiveRoot: "Game Porting Toolkit.app/Contents/Resources/wine",
+                wineSubpath: nil,
+                dxvkSubpath: nil,
+                binary: "wine64"
+            )
+        case .dxvk:
+            RuntimeSpec(
+                id: "winecx-24.0.7-dxvk-1.10.3",
+                name: "CrossOver Wine 24.0.7 with DXVK 1.10.3",
+                file: "winecx-24.0.7-dxvk-1.10.3.tar.xz",
+                archiveRoot: nil,
+                wineSubpath: "wine",
+                dxvkSubpath: "dxvk",
+                binary: "wine"
+            )
+        }
+    }
+}
+
+struct RuntimeSpec {
+    static let baseURL = URL(string: "https://pub-b0f329f801cb41b1b2c4bf796f9ec376.r2.dev/runtimes/")!
+
+    let id: String
+    let name: String
+    let file: String
+    /// Folder inside the archive that becomes the runtime folder (nil: the whole archive).
+    let archiveRoot: String?
+    /// Where the Wine tree sits inside the runtime folder (nil: the runtime folder itself).
+    let wineSubpath: String?
+    let dxvkSubpath: String?
+    let binary: String
+
+    var url: URL { Self.baseURL.appendingPathComponent(file) }
+    var installDirectory: URL { Paths.runtimes.appendingPathComponent(id, isDirectory: true) }
+
+    var runtime: WineRuntime {
+        let dir = installDirectory
+        return WineRuntime(
+            root: wineSubpath.map { dir.appendingPathComponent($0) } ?? dir,
+            binaryName: binary,
+            dxvk: dxvkSubpath.map { dir.appendingPathComponent($0) }
+        )
+    }
+}
+
 /// Paths of an installed Wine runtime.
 struct WineRuntime {
     let root: URL
-    var bin: URL { root.appendingPathComponent("bin") }
-    var wine: URL { bin.appendingPathComponent("wine64") }
-    var wineserver: URL { bin.appendingPathComponent("wineserver") }
-}
+    let binaryName: String
+    /// DXVK DLLs (x64/ and x32/) when this runtime renders through DXVK.
+    let dxvk: URL?
 
-/// The runtime Decanter uses: Gcenx's build of Apple's Game Porting Toolkit
-/// (CodeWeavers' Wine + D3DMetal for DirectX 11/12).
-struct RuntimeSpec {
-    let id = "gptk-3.0-3"
-    let name = "Game Porting Toolkit 3.0-3"
-    let url = URL(string: "https://pub-b0f329f801cb41b1b2c4bf796f9ec376.r2.dev/runtimes/game-porting-toolkit-3.0-3.tar.xz")!
-    /// Where the Wine tree sits inside the archive.
-    let innerPath = "Game Porting Toolkit.app/Contents/Resources/wine"
+    var bin: URL { root.appendingPathComponent("bin") }
+    var wine: URL { bin.appendingPathComponent(binaryName) }
+    var wineserver: URL { bin.appendingPathComponent("wineserver") }
 }
 
 @MainActor
@@ -30,33 +91,42 @@ final class RuntimeManager {
         case failed(String)
     }
 
-    let spec = RuntimeSpec()
-    private(set) var state: State = .missing
-
-    var runtime: WineRuntime { WineRuntime(root: Paths.runtimes.appendingPathComponent(spec.id)) }
+    private(set) var states: [Engine: State] = [:]
 
     init() {
-        state = FileManager.default.isExecutableFile(atPath: runtime.wine.path) ? .ready : .missing
+        for engine in Engine.allCases {
+            let installed = FileManager.default.isExecutableFile(atPath: engine.spec.runtime.wine.path)
+            states[engine] = installed ? .ready : .missing
+        }
     }
 
-    func download() {
+    func state(_ engine: Engine) -> State { states[engine] ?? .missing }
+    func isReady(_ engine: Engine) -> Bool { state(engine) == .ready }
+    func runtime(_ engine: Engine) -> WineRuntime { engine.spec.runtime }
+
+    func download(_ engine: Engine) {
+        switch state(engine) {
+        case .downloading, .extracting, .ready: return
+        default: break
+        }
         Task {
             do {
-                state = .downloading(0)
-                let file = try await Downloader().download(spec.url) { progress in
+                states[engine] = .downloading(0)
+                let file = try await Downloader().download(engine.spec.url) { progress in
                     Task { @MainActor in
-                        if case .downloading = self.state { self.state = .downloading(progress) }
+                        if case .downloading = self.states[engine] { self.states[engine] = .downloading(progress) }
                     }
                 }
-                try await install(from: file)
+                try await install(engine, from: file)
             } catch {
-                state = .failed(error.localizedDescription)
+                states[engine] = .failed(error.localizedDescription)
             }
         }
     }
 
-    private func install(from archive: URL) async throws {
-        state = .extracting
+    private func install(_ engine: Engine, from archive: URL) async throws {
+        states[engine] = .extracting
+        let spec = engine.spec
         let fm = FileManager.default
         let staging = Paths.runtimes.appendingPathComponent(".staging-\(UUID().uuidString)")
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
@@ -70,19 +140,20 @@ final class RuntimeManager {
         )
         guard status == 0 else { throw DecanterError("Could not extract the archive (tar exited with \(status)).") }
 
-        let inner = staging.appendingPathComponent(spec.innerPath)
-        guard fm.isExecutableFile(atPath: inner.appendingPathComponent("bin/wine64").path) else {
-            throw DecanterError("This archive does not contain the expected Game Porting Toolkit.")
-        }
-
-        let target = runtime.root
+        let source = spec.archiveRoot.map { staging.appendingPathComponent($0) } ?? staging
+        let target = spec.installDirectory
         if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
-        try fm.moveItem(at: inner, to: target)
+        try fm.moveItem(at: source, to: target)
+
+        guard fm.isExecutableFile(atPath: spec.runtime.wine.path) else {
+            try? fm.removeItem(at: target)
+            throw DecanterError("This archive does not contain the expected \(spec.name).")
+        }
 
         // Quarantined files would make Gatekeeper refuse Wine's unsigned libraries.
         _ = try? await Shell.run(URL(fileURLWithPath: "/usr/bin/xattr"), ["-dr", "com.apple.quarantine", target.path])
 
-        state = .ready
+        states[engine] = .ready
     }
 }
 

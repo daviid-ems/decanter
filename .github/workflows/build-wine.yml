@@ -1,0 +1,52 @@
+name: Build Wine CX runtime
+
+# Builds Wine from CodeWeavers' published CrossOver source on an Intel Mac
+# runner and packages it with MoltenVK and DXVK as a Decanter runtime.
+# Run it by hand from the Actions tab.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+
+      - uses: melusina-org/setup-macports@103eded5f10979e927bffcd6d0b86cbbdb2c3bb3
+        with:
+          parameters: .github/parameters/setup-macports.yaml
+          cache: disable
+
+      - name: Add Decanter's ports
+        run: |
+          set -euo pipefail
+          ports="$GITHUB_WORKSPACE/wine/ports"
+          portindex "$ports"
+          sources=/opt/local/etc/macports/sources.conf
+          { printf 'file://%s [nosync]\n' "$ports"; cat "$sources"; } > "$RUNNER_TEMP/sources.conf"
+          sudo mv "$RUNNER_TEMP/sources.conf" "$sources"
+          port -q info wine-cx
+
+      - name: Build Wine
+        run: |
+          set -euo pipefail
+          if ! sudo port -N install wine-cx; then
+            log="$(find /opt/local/var/macports/logs -path '*wine-cx*' -name main.log -print -quit)"
+            [ -n "$log" ] && tail -n 400 "$log"
+            exit 1
+          fi
+
+      - name: Package for Decanter
+        run: wine/package.sh "$RUNNER_TEMP/winecx-26.3.0-dxvk-1.10.3.tar.xz"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: winecx-26.3.0-dxvk-1.10.3
+          path: ${{ runner.temp }}/winecx-26.3.0-dxvk-1.10.3.tar.xz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14

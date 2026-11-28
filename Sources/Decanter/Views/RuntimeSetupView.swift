@@ -12,12 +12,12 @@ struct RuntimeSetupView: View {
             Text("Windows engine not installed")
                 .font(.title2.weight(.semibold))
 
-            Text("Decanter runs games with \(runtime.spec.name): CodeWeavers' Wine plus Apple's D3DMetal for DirectX 11 and 12. It's a one-time download of about 230 MB.")
+            Text("Decanter runs games with \(Engine.d3dmetal.spec.name): CodeWeavers' Wine plus Apple's D3DMetal for DirectX 11 and 12. It's a one-time download of about 230 MB.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: 460)
 
-            switch runtime.state {
+            switch runtime.state(.d3dmetal) {
             case .downloading(let p):
                 ProgressView(value: p) { Text("Downloading… \(Int(p * 100))%") }
                     .frame(width: 320)
@@ -35,7 +35,7 @@ struct RuntimeSetupView: View {
     }
 
     private var buttons: some View {
-        Button("Download") { runtime.download() }
+        Button("Download") { runtime.download(.d3dmetal) }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)

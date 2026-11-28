@@ -1,59 +1,34 @@
 # Decanter
 
-Play Windows games on your Mac.
+A simple Mac app to play Windows games.
 
-Decanter is a small native macOS app that sets up and runs Windows games and programs through Wine. It uses the Game Porting Toolkit build of Wine with Apple's D3DMetal, so DirectX 11 and 12 games are translated straight to Metal.
+It runs them through Wine, using the Game Porting Toolkit build that comes with Apple's D3DMetal, so DirectX 11 and 12 games go straight to Metal. The first time you open it, it downloads that engine for you.
 
-## Features
+Games live in bottles. Each bottle is its own little Windows, so I usually make one per game or launcher. Drop an exe, msi or lnk on a bottle to run it. Installers like Steam or Epic leave shortcuts behind, and those show up in the bottle ready to play.
 
-- **One-click setup.** The Windows engine downloads and installs itself the first time you open the app.
-- **Bottles.** Each bottle is its own copy of Windows. Use one per game or launcher so they never break each other.
-- **Run anything.** Pick or drop an `.exe`, `.msi` or `.lnk` to run it. Shortcuts created by installers (Steam, Epic, GOG...) show up on their own, ready to play.
-- **Per-bottle settings.** Windows version, MSync/ESync, AVX for Rosetta, Retina mode, DXR ray tracing and the Metal HUD.
-- **Tools.** Wine configuration, Regedit, stop everything in a bottle, and the log of the last run.
+Each bottle also has a few settings: Windows version, MSync or ESync, AVX for Rosetta, Retina mode, ray tracing and the Metal HUD if you want to see your FPS. There are buttons for winecfg, regedit, stopping everything and reading the log when something doesn't start.
 
-## Requirements
+## Building
 
-- A Mac with Apple Silicon
-- macOS 14 Sonoma or later
-- Rosetta 2 (`softwareupdate --install-rosetta`)
-
-## Build
-
-You need Xcode 16 or later.
+You need an Apple Silicon Mac on macOS 14 or newer, Rosetta and Xcode 16.
 
 ```sh
-./scripts/build-app.sh
+./scripts/build.sh
 open build/Decanter.app
 ```
 
-The app is written in SwiftUI and built with Swift Package Manager. There is no Xcode project to open.
+Everything the app creates goes to `~/Library/Application Support/Decanter`. Delete that folder if you want to start over.
 
-## Where things live
+## Wine builds
 
-Everything Decanter creates is stored in `~/Library/Application Support/Decanter`:
+The DXVK engine uses Wine built from CodeWeavers' published CrossOver source. The recipe is in `wine/` and runs on GitHub Actions (Build Wine CX runtime), so anyone can build it themselves.
 
-- `Runtimes/` holds the Windows engine.
-- `Bottles/` holds one folder per bottle with its settings, its `C:` drive and its logs.
+## What doesn't work
 
-Delete that folder to start from scratch.
+Games with kernel anticheat won't run, and anything that needs its own drivers won't either. Older DX9 and DX10 games can be slow.
 
-## What won't work
+## Thanks
 
-- Games with kernel-level anti-cheat (Vanguard, and many games using EAC or BattlEye).
-- Anything that needs its own Windows drivers.
-- Older DirectX 9 and 10 games may run slowly or show glitches.
+All the hard work is done by [Wine](https://www.winehq.org), [CodeWeavers](https://www.codeweavers.com), Apple's [Game Porting Toolkit](https://developer.apple.com/games/game-porting-toolkit/), the macOS builds from [Gcenx](https://github.com/Gcenx/game-porting-toolkit) and the build recipe from [wine-cross](https://github.com/peterkmet/wine-cross). Wine is LGPL and D3DMetal falls under Apple's license.
 
-## Credits
-
-Decanter only puts a Mac interface on top of other people's work:
-
-- [Wine](https://www.winehq.org), with patches by [CodeWeavers](https://www.codeweavers.com)
-- [Game Porting Toolkit](https://developer.apple.com/games/game-porting-toolkit/) and D3DMetal by Apple
-- macOS builds by [Gcenx](https://github.com/Gcenx/game-porting-toolkit)
-
-Wine is licensed under the LGPL. D3DMetal is subject to Apple's Game Porting Toolkit license.
-
-## License
-
-Decanter's own code is released under the [MIT License](LICENSE).
+The code in this repo is MIT, see [LICENSE](LICENSE).

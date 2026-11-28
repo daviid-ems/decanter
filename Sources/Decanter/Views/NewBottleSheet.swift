@@ -20,13 +20,16 @@ struct NewBottleSheet: View {
                 Picker("Windows", selection: $settings.windowsVersion) {
                     ForEach(WindowsVersion.allCases) { Text($0.label).tag($0) }
                 }
+                Picker("Graphics", selection: $settings.engine) {
+                    ForEach(Engine.allCases) { Text($0.label).tag($0) }
+                }
             }
             .disabled(working)
 
             if working {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text("Setting up Windows in this bottle. The first time takes about a minute.")
+                    Text(progressText)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -49,6 +52,14 @@ struct NewBottleSheet: View {
         .frame(width: 440)
     }
 
+    private var progressText: String {
+        switch runtime.state(settings.engine) {
+        case .downloading(let p): "Downloading \(settings.engine.label)… \(Int(p * 100))%"
+        case .extracting: "Installing \(settings.engine.label)…"
+        default: "Setting up Windows in this bottle. The first time takes about a minute."
+        }
+    }
+
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func create() {
@@ -56,7 +67,21 @@ struct NewBottleSheet: View {
         error = nil
         Task {
             do {
-                let bottle = try await store.create(name: trimmedName, settings: settings, runtime: runtime.runtime)
+                // Fetch the engine first if this is the first bottle that uses it.
+                if !runtime.isReady(settings.engine) {
+                    runtime.download(settings.engine)
+                    while true {
+                        switch runtime.state(settings.engine) {
+                        case .ready: break
+                        case .failed(let message): throw DecanterError(message)
+                        default:
+                            try await Task.sleep(for: .milliseconds(300))
+                            continue
+                        }
+                        break
+                    }
+                }
+                let bottle = try await store.create(name: trimmedName, settings: settings, runtimes: runtime)
                 onCreated(bottle.id)
                 dismiss()
             } catch {

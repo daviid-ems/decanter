@@ -7,7 +7,7 @@ struct ContentView: View {
     @State private var showingNewBottle = false
 
     var body: some View {
-        if runtime.state != .ready {
+        if !runtime.isReady(.d3dmetal) {
             RuntimeSetupView()
         } else {
             NavigationSplitView {
